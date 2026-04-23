@@ -1,8 +1,9 @@
 ﻿#include <iostream>
 #include <string>
 #include <map>
-#include <vector>
 #include <cctype>
+#include <stack>
+#include <vector>
 
 using namespace std;
 
@@ -10,21 +11,13 @@ using namespace std;
 // TOKEN
 // =========================
 enum TokenType {
-    KEYWORD,
-    IDENTIFIER,
-    NUMBER,
-    STRING_LITERAL,
-    OPERATOR,
-    SEPARATOR,
-    SYMBOL,
-    COMMENT,
-    END_OF_FILE
+    KEYWORD, IDENTIFIER, NUMBER, STRING_LITERAL,
+    OPERATOR, SEPARATOR, SYMBOL, END_OF_FILE
 };
 
 struct Token {
     TokenType type;
     string value;
-    string meaning;
     int line;
 };
 
@@ -32,133 +25,60 @@ struct Token {
 // KEYWORDS
 // =========================
 map<string, string> keywords = {
-    {"throne", "main function"},
-    {"scribe", "output (cout)"},
-    {"oracle", "input (cin)"},
-    {"decree", "if condition"},
-    {"edict", "else condition"},
-    {"ritual", "while loop"},
-    {"procession", "for loop"},
-    {"offer", "return statement"},
-    {"stone", "integer type"},
-    {"papyrus", "string type"},
-    {"cartouche", "char type"},
-    {"ankh", "boolean type"},
-    {"and", "logical AND"},
-    {"or", "logical OR"},
-    {"negate", "logical NOT"}
+    {"throne","main"},
+    {"scribe","print"},
+    {"decree","if"},
+    {"ritual","while"},
+    {"procession","for"},
+    {"offer","return"},
+    {"stone","int"},
+    {"papyrus","string"}
 };
-
-// =========================
-// HELPERS
-// =========================
-bool isSymbol(char c) {
-    return string("(){}[]").find(c) != string::npos;
-}
-
-bool isSeparator(char c) {
-    return string(",;").find(c) != string::npos;
-}
-
-bool isOperator(char c) {
-    return string("+-*/=%<>!").find(c) != string::npos;
-}
 
 // =========================
 // LEXER
 // =========================
 class Lexer {
-private:
     string code;
-    int pos;
-    int line;
+    int pos=0;
 
 public:
-    Lexer(string source) : code(source), pos(0), line(1) {}
+    Lexer(string src):code(src){}
 
-    char peek() {
-        if (pos >= (int)code.length()) return '\0';
-        return code[pos];
-    }
+    char peek(){ return pos>=code.size()?'\0':code[pos]; }
 
-    char get() {
-        char c = peek();
-        pos++;
-        if (c == '\n') line++;
-        return c;
-    }
+    char get(){ return code[pos++]; }
 
-    void skipWhitespace() {
-        while (isspace(peek())) get();
-    }
+    void skip(){ while(isspace(peek())) get(); }
 
-    Token readIdentifier() {
-        string value;
-        while (isalnum(peek()) || peek() == '_')
-            value += get();
+    Token nextToken(){
+        skip();
+        char c=peek();
 
-        if (keywords.count(value))
-            return { KEYWORD, value, keywords[value], line };
+        if(c=='\0') return {END_OF_FILE,"$",0};
 
-        return { IDENTIFIER, value, "identifier", line };
-    }
-
-    Token readNumber() {
-        string value;
-        while (isdigit(peek()))
-            value += get();
-
-        return { NUMBER, value, "number", line };
-    }
-
-    Token readString() {
-        string value;
-        get();
-        while (peek() != '"' && peek() != '\0')
-            value += get();
-        get();
-        return { STRING_LITERAL, value, "string literal", line };
-    }
-
-    Token readOperator() {
-        string op;
-        op += get();
-
-        if ((op == "=" && peek() == '=') ||
-            (op == "!" && peek() == '=') ||
-            (op == ">" && peek() == '=') ||
-            (op == "<" && peek() == '=')) {
-            op += get();
+        if(isalpha(c)){
+            string v;
+            while(isalnum(peek())) v+=get();
+            if(keywords.count(v)) return {KEYWORD,v,0};
+            return {IDENTIFIER,v,0};
         }
 
-        return { OPERATOR, op, "operator", line };
-    }
+        if(isdigit(c)){
+            string v;
+            while(isdigit(peek())) v+=get();
+            return {NUMBER,v,0};
+        }
 
-    Token nextToken() {
-        skipWhitespace();
+        if(c=='"'){
+            string v; get();
+            while(peek()!='"') v+=get();
+            get();
+            return {STRING_LITERAL,v,0};
+        }
 
-        char c = peek();
-
-        if (c == '\0')
-            return { END_OF_FILE, "EOF", "end", line };
-
-        if (isalpha(c) || c == '_')
-            return readIdentifier();
-
-        if (isdigit(c))
-            return readNumber();
-
-        if (c == '"')
-            return readString();
-
-        if (isOperator(c))
-            return readOperator();
-
-        if (isSymbol(c))
-            return { SYMBOL, string(1, get()), "symbol", line };
-
-        if (isSeparator(c))
-            return { SEPARATOR, string(1, get()), "separator", line };
+        if(string("+-*/=<>(){};").find(c)!=string::npos)
+            return {OPERATOR,string(1,get()),0};
 
         get();
         return nextToken();
@@ -166,393 +86,229 @@ public:
 };
 
 // =========================
-// SYMBOL TABLE (Linked List of Scopes - BONUS)
+// TOKEN MAPPING
 // =========================
-struct Symbol {
-    string name;
-    string type;
-    string kind;//var or func
-    int declared_line;
-};
-
-// كل Node = scope واحد، عنده pointer لـ parent
-struct ScopeNode {
-    map<string, Symbol> entries;
-    ScopeNode* parent;
-
-    ScopeNode(ScopeNode* p = nullptr) : parent(p) {}//constructor(no parent)
-};
-
-class SymbolTable {
-private:
-    ScopeNode* current;
-
-public:
-    SymbolTable() {
-        current = new ScopeNode(nullptr); // Global scope
-    }
-
-    ~SymbolTable() {//destructor
-        // تنظيف الميموري
-        while (current != nullptr) {
-            ScopeNode* old = current;
-            current = current->parent;
-            delete old;
-        }
-    }
-
-    // دخلنا scope جديد — بنعمل node جديدة وبتشير للحالي كـ parent
-    void pushScope() {
-        current = new ScopeNode(current);
-    }
-
-    // خرجنا من scope — بنرجع للـ parent مباشرةً O(1)
-    void popScope() {
-        if (current->parent != nullptr) {
-            ScopeNode* old = current;
-            current = current->parent;
-            delete old;
-        }
-    }
-
-    // تعريف identifier في الـ scope الحالي
-    void declare(string name, string type, string kind, int line) {
-        if (current->entries.count(name)) {
-            cout << "Semantic Error at line " << line
-                << ": '" << name << "' already declared in this scope\n";
-            exit(1);
-        }
-        current->entries[name] = { name, type, kind, line };
-    }
-
-    // البحث — بيتبع الـ parent pointers من الأحدث للأقدم
-    Symbol lookup(string name, int line) {
-        ScopeNode* scope = current;
-        while (scope  != nullptr) {
-            if (scope->entries.count(name))
-                return scope->entries[name];
-            scope = scope->parent;
-        }
-        cout << "Semantic Error at line " << line
-            << ": '" << name << "' undeclared identifier\n";
-        exit(1);
-    }
-};
+string mapToken(Token t){
+    if(t.type==KEYWORD) return t.value;
+    if(t.type==IDENTIFIER) return "id";
+    if(t.type==NUMBER) return "number";
+    if(t.type==STRING_LITERAL) return "string";
+    if(t.type==OPERATOR) return t.value;
+    if(t.type==SYMBOL) return t.value;
+    if(t.type==SEPARATOR) return t.value;
+    if(t.type==END_OF_FILE) return "$";
+    return "";
+}
 
 // =========================
-// CHECK TYPE
+// SYMBOL TABLE (HASH)
 // =========================
-string checkType(string type1, string type2, string op) {
-    if (op == "+" || op == "-" || op == "*" || op == "/") {
-        if (type1 == "stone" && type2 == "stone") return "stone";
-        cout << "Semantic Error: arithmetic operator '" << op
-            << "' requires stone operands, got '"
-            << type1 << "' and '" << type2 << "'\n";
+map<string,string> symTable;
+
+void declare(string name,string type){
+    if(symTable.count(name)){
+        cout<<"Semantic Error: "<<name<<" already declared\n";
         exit(1);
     }
-    if (op == "==" || op == "!=" || op == ">=" ||
-        op == "<=" || op == ">" || op == "<") {
-        if (type1 == type2) return "ankh";
-        cout << "Semantic Error: cannot compare '"
-            << type1 << "' with '" << type2 << "'\n";
+    symTable[name]=type;
+}
+
+string lookup(string name){
+    if(!symTable.count(name)){
+        cout<<"Semantic Error: "<<name<<" undeclared\n";
         exit(1);
     }
-    return "unknown";
+    return symTable[name];
+}
+
+// =========================
+// NON-TERMINALS
+// =========================
+bool isNonTerminal(string s){
+    return s=="Program"||s=="Block"||s=="StmtList"||
+           s=="Stmt"||s=="ElsePart"||
+           s=="Expr"||s=="ExprTail";
+}
+
+// =========================
+// PARSING TABLE
+// =========================
+vector<string> getProduction(string nt,string la){
+
+    if(nt=="Program" && la=="throne")
+        return {"throne","(",")","Block"};
+
+    if(nt=="Block" && la=="{")
+        return {"{","StmtList","}"};
+
+    if(nt=="StmtList" &&
+       (la=="stone"||la=="papyrus"||la=="scribe"||la=="offer"||la=="id"))
+        return {"Stmt","StmtList"};
+
+    if(nt=="StmtList" && la=="}")
+        return {};
+
+    // DECLARATION
+    if(nt=="Stmt" && la=="stone")
+        return {"stone","id","=","Expr",";"};
+
+    if(nt=="Stmt" && la=="papyrus")
+        return {"papyrus","id","=","Expr",";"};
+
+    // ASSIGN
+    if(nt=="Stmt" && la=="id")
+        return {"id","=","Expr",";"};
+
+    // PRINT
+    if(nt=="Stmt" && la=="scribe")
+        return {"scribe","Expr",";"};
+
+    if(nt=="Stmt" && la=="offer")
+        return {"offer","Expr",";"};
+
+    // EXPRESSIONS
+    if(nt=="Expr" &&
+       (la=="id"||la=="number"||la=="string"))
+        return {la,"ExprTail"};
+
+    if(nt=="ExprTail" &&
+       (la=="+"||la=="-"||la=="*"||la=="/"))
+        return {la,"Expr"};
+
+    if(nt=="ExprTail")
+        return {};
+
+    return {"ERROR"};
 }
 
 // =========================
 // PARSER + SEMANTIC
 // =========================
-class Parser {
-private:
-    Lexer& lexer;
-    Token current;
-    SymbolTable symTable;
+void parseLL1(Lexer& lexer){
 
-public:
-    Parser(Lexer& lex) : lexer(lex) {
-        current = lexer.nextToken();
-    }
+    vector<Token> tokens;
+    Token t;
 
-    void advance() {
-        current = lexer.nextToken();
-    }
+    do{
+        t=lexer.nextToken();
+        tokens.push_back(t);
+    }while(t.type!=END_OF_FILE);
 
-    void error(string msg) {
-        cout << "Syntax Error at line " << current.line
-            << " near '" << current.value << "' -> " << msg << "\n";
-        exit(1);
-    }
+    stack<string> st;
+    stack<string> typeStack;
 
-    void match(TokenType type, string value = "") {
-        if (current.type == type && (value == "" || current.value == value)) {
-            advance();
-        }
-        else {
-            error("Expected '" + value + "'");
-        }
-    }
+    st.push("$");
+    st.push("Program");
 
-    // =========================
-    // PROGRAM
-    // =========================
-    void parseProgram() {
-        match(KEYWORD, "throne");
-        match(SYMBOL, "(");
-        match(SYMBOL, ")");
-        parseBlock();
-        cout << "Program Parsed & Analyzed Successfully\n";
-    }
+    int i=0;
 
-    void parseBlock() {
-        match(SYMBOL, "{");
-        symTable.pushScope();
-        parseStmtList();
-        symTable.popScope();
-        match(SYMBOL, "}");
-    }
+    while(!st.empty()){
+        string top=st.top();
+        string cur=mapToken(tokens[i]);
 
-    void parseStmtList() {
-        while (current.value != "}" && current.type != END_OF_FILE) {
-            parseStmt();
-        }
-    }
+        cout<<"Top: "<<top<<" | Input: "<<cur<<endl;
 
-    // =========================
-    // STATEMENTS
-    // =========================
-    void parseStmt() {
-        if (current.value == "stone" ||
-            current.value == "papyrus" ||
-            current.value == "cartouche" ||
-            current.value == "ankh") {
-            parseDecl();
-        }   
-        else if (current.value == "decree") {
-            parseIf();
-        }
-        else if (current.value == "ritual") {
-            parseWhile();
-        }
-        else if (current.value == "procession") {
-            parseFor();
-        }
-        else if (current.value == "scribe") {//output
-            match(KEYWORD, "scribe");
-            parseExpr();
-            match(SEPARATOR, ";");
-        }
-        else if (current.type == IDENTIFIER) {
-            parseAssign();
-            match(SEPARATOR, ";");
-        }
-        else if (current.value == "offer") {
-            match(KEYWORD, "offer");
-            parseExpr();
-            match(SEPARATOR, ";");
-        }
-        else {
-            error("Unknown statement");
-        }
-    }
-
-    // =========================
-    // DECLARATION
-    // =========================
-    void parseDecl() {
-        string type = current.value;
-        match(KEYWORD);
-
-        string name = current.value;
-        int line = current.line;
-        match(IDENTIFIER);
-
-        string exprType = type; // default لو مفيش assignment
-
-        if (current.value == "=") {
-            match(OPERATOR, "=");
-            exprType = parseExpr();
+        // ACCEPT
+        if(top=="$" && cur=="$"){
+            cout<<"Accepted\n";
+            return;
         }
 
-        match(SEPARATOR, ";");
+        // MATCH TERMINAL
+        else if(top==cur){
 
-        // لو فيه initialization نعمل type check
-        if (exprType != type && exprType != "unknown") {
-            cout << "Type Error at line " << line
-                << ": cannot assign " << exprType
-                << " to " << type << endl;
-            exit(1);
+            // ===== TYPE PUSH =====
+            if(cur=="number") typeStack.push("stone");
+            else if(cur=="string") typeStack.push("papyrus");
+            else if(cur=="id"){
+                string name=tokens[i].value;
+                typeStack.push(lookup(name));
+            }
+
+            st.pop();
+            i++;
         }
 
-        symTable.declare(name, type, "variable", line);
-    }
+        // NON TERMINAL
+        else if(isNonTerminal(top)){
+            st.pop();
+            vector<string> prod=getProduction(top,cur);
 
-    // =========================
-    // ASSIGNMENT
-    // =========================
-    void parseAssign() {
-        string name = current.value;
-        int line = current.line;
-        match(IDENTIFIER);
+            if(prod.size()==1 && prod[0]=="ERROR"){
+                cout<<"Syntax Error at "<<cur<<endl;
+                return;
+            }
 
-        Symbol sym = symTable.lookup(name, line);
+            for(int j=prod.size()-1;j>=0;j--)
+                st.push(prod[j]);
+        }
 
-        match(OPERATOR, "=");
-        string exprType = parseExpr();
+        // OPERATORS SEMANTIC
+        else if(top=="+"||top=="-"||top=="*"||top=="/"){
+            st.pop();
 
-        if (sym.type != exprType) {
-            cout << "Semantic Error at line " << line
-                << ": cannot assign '" << exprType
-                << "' to '" << sym.type << "' variable '" << name << "'\n";
-            exit(1);
+            string t2=typeStack.top(); typeStack.pop();
+            string t1=typeStack.top(); typeStack.pop();
+
+            if(t1!="stone"||t2!="stone"){
+                cout<<"Type Error in expression\n";
+                return;
+            }
+
+            typeStack.push("stone");
+        }
+
+        else{
+            cout<<"Unexpected token "<<cur<<endl;
+            return;
+        }
+
+        // ===== DECLARATION CHECK =====
+        if(i>=4 && tokens[i-1].value==";"){
+            if(tokens[i-4].value=="stone" || tokens[i-4].value=="papyrus"){
+                string name=tokens[i-3].value;
+                string exprType=typeStack.top(); typeStack.pop();
+
+                string declaredType=tokens[i-4].value;
+
+                if(exprType!=declaredType){
+                    cout<<"Type Error in declaration\n";
+                    return;
+                }
+
+                declare(name,declaredType);
+            }
+            else if(tokens[i-3].type==IDENTIFIER){
+                string name=tokens[i-3].value;
+                string exprType=typeStack.top(); typeStack.pop();
+                string varType=lookup(name);
+
+                if(exprType!=varType){
+                    cout<<"Type Error in assignment\n";
+                    return;
+                }
+            }
         }
     }
-
-    // =========================
-    // IF
-    // =========================
-    void parseIf() {
-        match(KEYWORD, "decree");
-        match(SYMBOL, "(");
-        string t1 = parseExpr();
-        string op = current.value;
-        match(OPERATOR);
-        string t2 = parseExpr();
-        checkType(t1, t2, op);
-        match(SYMBOL, ")");
-        parseBlock();
-
-        if (current.value == "edict") {
-            match(KEYWORD, "edict");
-            parseBlock();
-        }
-    }
-
-    // =========================
-    // WHILE
-    // =========================
-    void parseWhile() {
-        match(KEYWORD, "ritual");
-        match(SYMBOL, "(");
-        string t1 = parseExpr();
-        string op = current.value;
-        match(OPERATOR);
-        string t2 = parseExpr();
-        checkType(t1, t2, op);
-        match(SYMBOL, ")");
-        parseBlock();
-    }
-
-    // =========================
-    // FOR
-    // =========================
-    void parseFor() {
-        match(KEYWORD, "procession");
-        match(SYMBOL, "(");
-        parseAssign();
-        match(SEPARATOR, ";");
-        string t1 = parseExpr();
-        string op = current.value;
-        match(OPERATOR);
-        string t2 = parseExpr();
-        checkType(t1, t2, op);
-        match(SEPARATOR, ";");
-        parseAssign();
-        match(SYMBOL, ")");
-        parseBlock();
-    }
-
-    // =========================
-    // EXPRESSION — بترجع النوع
-    // =========================
-    string parseExpr() {
-        string left = parseTerm();
-
-        while (current.value == "+" || current.value == "-") {
-            string op = current.value;
-            match(OPERATOR);
-
-            string right = parseTerm();
-
-            left = checkType(left, right, op); // type checking
-        }
-
-        return left;
-    }
-    string parseTerm() {
-        string left = parseFactor();
-
-        while (current.value == "*" || current.value == "/") {
-            string op = current.value;
-            match(OPERATOR);
-
-            string right = parseFactor();
-
-            left = checkType(left, right, op);
-        }
-
-        return left;
-    }
-    string parseFactor() {
-        if (current.type == NUMBER) {
-            advance();
-            return "stone";
-        }
-
-        if (current.type == STRING_LITERAL) {
-            advance();
-            return "papyrus";
-        }
-
-        if (current.type == IDENTIFIER) {
-            string name = current.value;
-            int line = current.line;
-            advance();
-
-            Symbol sym = symTable.lookup(name, line);
-            return sym.type;
-        }
-
-        if (current.value == "(") {
-            match(SYMBOL, "(");
-            string type = parseExpr();
-            match(SYMBOL, ")");
-            return type;
-        }
-
-        error("Invalid factor");
-        return "unknown";
-    }
-};
+}
 
 // =========================
 // MAIN
 // =========================
-int main() {
-    string code = R"(
+int main(){
+
+    string code=R"(
 throne() {
-    stone score = 102;
- 
-    decree (score >= 100) {
-        scribe "Victory!";
-    }
- 
-    ritual (score < 200) {
-        score = 150;
-    }
- 
-    procession (score = 0; score < 10; score = 5) {
-        scribe "loop";
-    }
-    stone x="hello";
- 
-    offer 0;
+    stone x = 5;
+    stone y = x + 3 * 2;
+    scribe y;
 }
 )";
 
     Lexer lexer(code);
-    Parser parser(lexer);
-    parser.parseProgram();
+
+    cout<<"===== LL1 + SEMANTIC =====\n";
+    parseLL1(lexer);
 
     return 0;
 }
